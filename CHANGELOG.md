@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Security
 - Updated ASP.NET Core Identity and required .NET dependencies to 10.0.16.
+- Updated Next.js to 16.4.6.
 
 ## [1.56.0] — 2026-10-20
 
