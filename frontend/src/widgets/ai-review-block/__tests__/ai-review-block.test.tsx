@@ -103,6 +103,23 @@ describe("AiReviewBlock states (#718)", () => {
     expect(screen.getByTestId("ai-review-block")).toBeInTheDocument();
   });
 
+  it("offers a retry after the provider failed before the first verdict", () => {
+    mockQuery = {
+      isPending: false,
+      isError: false,
+      data: makeReview({
+        status: "FAILED",
+        latestVerdict: null,
+        iterations: [
+          { ...makeIteration(null), status: "FAILED", failureReason: "review.llm.unavailable" },
+        ],
+      }),
+    };
+    render(<AiReviewBlock submissionId="s1" isOpen isCompleted={false} />);
+    expect(screen.getByRole("button", { name: "Проверить снова" })).toBeEnabled();
+    expect(screen.queryByText(/зачёт останется/)).toBeNull();
+  });
+
   it("still surfaces the FAILED failure reason (no_installation) in the guidance banner", () => {
     // #718 — не ломаем чтение lastIteration.failureReason.
     mockQuery = {
@@ -122,6 +139,7 @@ describe("AiReviewBlock states (#718)", () => {
     };
     render(<AiReviewBlock submissionId="s1" isOpen isCompleted={false} />);
 
+    expect(screen.queryByTestId("student-rerun-button")).toBeNull();
     expect(screen.getByTestId("guidance-banner")).toHaveTextContent("GitHub App не подключён");
   });
 });

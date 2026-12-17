@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Json;
 using AssignmentReviewService.Core.Features.Reviews.Handlers;
 using AssignmentReviewService.Domain.AiSettings;
@@ -12,7 +12,7 @@ namespace AssignmentReviewService.IntegrationTests.Features.Reviews;
 /// <summary>
 ///     L2-тесты на студенческий endpoint <c>POST /reviews/{id}/student-rerun/</c> (#725,
 ///     гейт переписан в #976): доработка после AI-approve с замечаниями.
-///     Гейт: владелец (<c>review.UserId</c>) + есть COMPLETED-итерация + не RUNNING.
+///     Гейт: владелец (<c>review.UserId</c>) + есть вердикт или сбой провайдера + не RUNNING.
 ///     Проверяем happy-path (публикует <see cref="RunAiReviewRequested"/>) + всю матрицу
 ///     отказов (403/409/404/400), в каждом из которых event НЕ публикуется.
 /// </summary>
@@ -140,9 +140,8 @@ public sealed class StudentRerunEndpointTests : AssignmentReviewServiceTestsBase
     }
 
     [Fact]
-    public async Task OnlyFailedIterations_409_DoesNotPublish()
+    public async Task ProviderFailureBeforeVerdict_QueuesStudentRetry()
     {
-        // Все попытки упали (провайдер лёг) — вердикта не было, доработка недоступна.
         Guid userId = Guid.NewGuid();
         AuthenticateAs("platform-participant", userId);
 
@@ -152,6 +151,29 @@ public sealed class StudentRerunEndpointTests : AssignmentReviewServiceTestsBase
             status: AiReviewStatus.FAILED,
             withCompletedIteration: false,
             withTrailingFailedIteration: true);
+
+        HttpResponseMessage response = await PostRerunAsync(reviewId);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        RunAiReviewRequested published = Assert.Single(OutboxCollector.OfType<RunAiReviewRequested>());
+        Assert.Equal(reviewId, published.AiReviewId);
+        Assert.Null(published.ModelOverride);
+        Assert.False(published.AllowOversizedDiff);
+    }
+
+    [Fact]
+    public async Task OtherFailureBeforeVerdict_409_DoesNotPublish()
+    {
+        Guid userId = Guid.NewGuid();
+        AuthenticateAs("platform-participant", userId);
+
+        Guid reviewId = await SeedReviewAsync(
+            userId,
+            verdict: null,
+            status: AiReviewStatus.FAILED,
+            withCompletedIteration: false,
+            withTrailingFailedIteration: true,
+            failureReason: "review.diff.too_large");
 
         HttpResponseMessage response = await PostRerunAsync(reviewId);
 
@@ -230,7 +252,8 @@ public sealed class StudentRerunEndpointTests : AssignmentReviewServiceTestsBase
         AiReviewVerdict? verdict,
         AiReviewStatus status = AiReviewStatus.READY,
         bool withCompletedIteration = true,
-        bool withTrailingFailedIteration = false)
+        bool withTrailingFailedIteration = false,
+        string failureReason = "review.llm.unavailable")
     {
         Guid reviewId = Guid.NewGuid();
         await ExecuteInDbAsync(async db =>
@@ -262,7 +285,7 @@ public sealed class StudentRerunEndpointTests : AssignmentReviewServiceTestsBase
             if (withTrailingFailedIteration)
             {
                 AiReviewIteration failed = review.StartIteration("bbbb222");
-                failed.Fail("review.llm.unavailable", "test-model");
+                failed.Fail(failureReason, "test-model");
             }
 
             db.Entry(review).Property(nameof(AiReview.Status)).CurrentValue = status;

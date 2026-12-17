@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.56.1] – 2026-12-17
+
+### Fixed
+- Students can retry an AI review when the provider failed before returning
+  the first verdict. The original pull request and student limits still apply.
+
+### Security
+- Updated ASP.NET Core Identity and required .NET dependencies to 10.0.16.
+- Updated Next.js to 16.4.6.
+
 ## [1.56.0] — 2026-10-20
 
 ### Changed
