@@ -36,6 +36,8 @@ from release_model import (
     dispatch_inputs, full_sha, image_manifest, private_roles, strict_json,
 )
 
+CERT_ROOT = Path("/etc/letsencrypt")
+
 CRITICAL = (
     "POSTGRES_USER", "POSTGRES_PASSWORD", "RABBITMQ_DEFAULT_USER", "RABBITMQ_DEFAULT_PASS",
     "BOT__TOKEN",
@@ -152,6 +154,68 @@ class HostOperation:
             raise ValueError("database baseline unhealthy")
         return mounts[0]
 
+    def checked_ingress(self, pin):
+        path = self.root / "nginx.prod.conf"
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("private ingress file unavailable")
+        live = path.read_bytes()
+        if hashlib.sha256(live).hexdigest() != pin["live_sha256"]:
+            raise ValueError("private ingress checksum mismatch")
+        match = re.search(rb"^    include /etc/letsencrypt/([a-zA-Z0-9_-]+)/vhost[.]conf;\n}\n\Z", live, re.M)
+        if not match:
+            raise ValueError("expected one final private vhost include")
+        vhost = CERT_ROOT / match[1].decode() / "vhost.conf"
+        if vhost.resolve() != vhost or not vhost.is_file() or sha256(vhost) != pin["vhost_sha256"]:
+            raise ValueError("private vhost checksum mismatch")
+        base = live[:match.start()] + b"}\n"
+        if b"include /etc/letsencrypt/" in base:
+            raise ValueError("duplicate private vhost include")
+        return live, base
+
+    def preserve_ingress(self, pending=None):
+        """Carry a pinned, already live vhost across unchanged public nginx releases."""
+        current = self.current_record
+        if not current or current["registry"] != PUBLIC_REGISTRY:
+            return
+        stored = current["runtime_approval"]
+        approval = stored
+        source = current["source_sha"]
+        candidate = None
+        if self.inputs["release"] == "normal-public-build":
+            approval = self.packet["normal_runtime_approval"]
+            source = self.inputs["source_sha"]
+            candidate = self.packet["normal_configuration"]
+        elif pending and pending["registry"] == PUBLIC_REGISTRY:
+            approval = pending["runtime_approval"]
+            source = pending["source_sha"]
+        pin = approval.get("nginx_include")
+        if pin is None and "nginx_include" not in stored:
+            return
+        if (not isinstance(pin, dict) or approval["source_sha"] != source
+                or stored.get("nginx_include", pin) != pin):
+            raise ValueError("private ingress approval missing or changed")
+
+        name = "nginx.prod.conf"
+        live, base = self.checked_ingress(pin)
+        previous = current["configuration_files"][name]
+        expected = live if "nginx_include" in stored else base
+        if (base64.b64decode(previous["base64"], validate=True) != expected
+                or previous["sha256"] != hashlib.sha256(expected).hexdigest()
+                or current["config_hashes"][name] != previous["sha256"]):
+            raise ValueError("unapproved change outside the private include")
+        if candidate is not None:
+            item = candidate[name]
+            if (base64.b64decode(item["base64"], validate=True) != base
+                    or item["sha256"] != hashlib.sha256(base).hexdigest()):
+                raise ValueError("private ingress requires unchanged public nginx configuration")
+        # No host writes here. Promotion retains this exact baseline for recorded rollback.
+        effective = {"base64": base64.b64encode(live).decode(), "sha256": pin["live_sha256"]}
+        current["configuration_files"][name] = effective
+        current["config_hashes"][name] = effective["sha256"]
+        stored["nginx_include"] = pin
+        if candidate is not None:
+            candidate[name] = effective
+
     def verify_configuration(self, hashes):
         for name, expected in hashes.items():
             path = self.root / name
@@ -195,6 +259,7 @@ class HostOperation:
             image_manifest(pending["image_manifest"], pending["source_sha"], pending["registry"])
             if dotenv(self.pending_path.read_text()) != pending["metadata"]:
                 raise ValueError("unrecognized interrupted deployment metadata")
+            self.preserve_ingress(pending)
             next_hashes = pending["config_hashes"]
             for name in set(baseline_hashes) | set(next_hashes):
                 path = self.root / name
@@ -206,6 +271,7 @@ class HostOperation:
             write_private(self.run / "prior-failed-pending.env", self.pending_path.read_bytes())
             write_json(self.run / "prior-failed-pending.json", pending)
         else:
+            self.preserve_ingress()
             self.verify_configuration(baseline_hashes)
         original = self.state / "approved-legacy.json"
         if original.exists() and strict_json(original.read_bytes()) != self.roles:
@@ -307,6 +373,12 @@ class HostOperation:
                            "configuration_files": self.packet["normal_configuration"],
                            "runtime_approval": self.packet["normal_runtime_approval"]}
         self.verify_target_configuration()
+        if self.current_record and "nginx_include" in self.current_record.get("runtime_approval", {}):
+            if (self.target.get("runtime_approval", {}).get("nginx_include")
+                    != self.current_record["runtime_approval"]["nginx_include"]
+                    or self.target["configuration_files"]["nginx.prod.conf"]
+                    != self.current_record["configuration_files"]["nginx.prod.conf"]):
+                raise ValueError("target would drop the private ingress")
         self.target["execution"] = {"adapter_source_sha": self.packet["adapter_source_sha"],
                                     "run_id": self.packet["run_id"], "run_attempt": self.packet["run_attempt"]}
         references = image_manifest(self.target["image_manifest"], self.target["source_sha"], self.target["registry"])
@@ -838,6 +910,8 @@ class HostOperation:
             if expected not in image.get("RepoDigests", []):
                 raise ValueError("running application digest mismatch")
         self.verify_configuration(self.target["config_hashes"])
+        if pin := self.target.get("runtime_approval", {}).get("nginx_include"):
+            self.checked_ingress(pin)
         if self.sales_closed_rollback:
             self.verify_access_instances()
             values = [item.partition("=")[2] for item in self.inspect("access-service")["Config"]["Env"]
@@ -890,6 +964,8 @@ class HostOperation:
         self.backup()
         self.pull()
         self.verify_runtime_container()
+        if pin := self.target.get("runtime_approval", {}).get("nginx_include"):
+            self.checked_ingress(pin)
         self.quiesce_retirement()
         if self.quiesced:
             self.backup()
