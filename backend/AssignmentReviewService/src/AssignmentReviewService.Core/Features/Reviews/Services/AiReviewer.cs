@@ -298,17 +298,31 @@ public sealed class AiReviewer
         // байт-в-байт прежняя (flag off = старое поведение).
         bool includeNeedFiles = repoPrompt is not null;
 
-        AiGenerationRequest request = new()
+        async Task<AiGenerationRequest> BuildRequestAsync(string systemPrompt, double? temperature)
         {
-            Model = reviewer.Model,
-            SystemPrompt = prompt.SystemPrompt,
-            UserPrompt = prompt.UserPrompt,
-            Temperature = reviewer.Temperature,
-            MaxOutputTokens = reviewer.MaxOutputTokens,
-            TimeoutSeconds = reviewer.TimeoutSeconds,
-            OutputMode = AiOutputMode.JsonSchema,
-            JsonSchema = AiReviewResponseSchema.Build(includeNeedFiles),
-        };
+            AiGenerationRequest CreateRequest(int? maxOutputTokens) => new()
+            {
+                Model = reviewer.Model,
+                SystemPrompt = systemPrompt,
+                UserPrompt = prompt.UserPrompt,
+                Temperature = temperature,
+                MaxOutputTokens = maxOutputTokens,
+                TimeoutSeconds = reviewer.TimeoutSeconds,
+                OutputMode = AiOutputMode.JsonSchema,
+                JsonSchema = AiReviewResponseSchema.Build(includeNeedFiles),
+            };
+
+            AiGenerationRequest requested = CreateRequest(reviewer.MaxOutputTokens);
+            Result<AiBudgetAnalysis, Error> budget = await _aiClient.AnalyzeAsync(requested, ct);
+            if (budget.IsFailure || budget.Value.Fits)
+                return requested;
+
+            // Если даже вход не помещается, оставляем штатную проверку контекста в GenerateAsync.
+            int remaining = budget.Value.ContextWindowTokens - budget.Value.EstimatedInputTokens;
+            return remaining > 0 ? CreateRequest(remaining) : requested;
+        }
+
+        AiGenerationRequest request = await BuildRequestAsync(prompt.SystemPrompt, reviewer.Temperature);
 
         // Первый запрос. Если parse fail — один retry с явным "JSON ONLY" hint'ом.
         Result<AiGenerationResult<JsonElement>, Error> firstCall =
@@ -381,17 +395,8 @@ public sealed class AiReviewer
             "AI returned invalid output, attempting one retry: {Detail}",
             parsed.Error.Messages[0].Message);
 
-        AiGenerationRequest retry = new()
-        {
-            Model = request.Model,
-            SystemPrompt = prompt.SystemPrompt + "\n\nReply with VALID JSON ONLY matching the schema.",
-            UserPrompt = prompt.UserPrompt,
-            Temperature = 0,
-            MaxOutputTokens = request.MaxOutputTokens,
-            TimeoutSeconds = request.TimeoutSeconds,
-            OutputMode = AiOutputMode.JsonSchema,
-            JsonSchema = AiReviewResponseSchema.Build(includeNeedFiles),
-        };
+        AiGenerationRequest retry = await BuildRequestAsync(
+            prompt.SystemPrompt + "\n\nReply with VALID JSON ONLY matching the schema.", 0);
 
         Result<AiGenerationResult<JsonElement>, Error> secondCall =
             await _aiClient.GenerateAsync<JsonElement>(retry, ct);

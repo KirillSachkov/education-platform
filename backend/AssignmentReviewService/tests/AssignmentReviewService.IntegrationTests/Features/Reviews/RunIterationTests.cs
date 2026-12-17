@@ -29,6 +29,33 @@ public sealed class RunIterationTests : AssignmentReviewServiceTestsBase
         Factory.AiClient.Reset();
     }
 
+    [Theory]
+    [InlineData(33_727, 30_273)]
+    [InlineData(32_000, 32_000)]
+    [InlineData(1000, 32_000)]
+    public async Task Review_ReservesUpToRemainingContext(int inputTokens, int expectedOutput)
+    {
+        Guid userId = AssignmentReviewServiceTestsBase.DefaultUserId;
+        AuthenticateAs("platform-admin", userId);
+        Guid reviewId = await SeedReviewAsync(userId);
+        await SeedInstallationAsync("test-org");
+        await ExecuteInDbAsync(async db =>
+        {
+            AiModelSlot slot = AiModelSlot.Create("deepseek/deepseek-v4-pro", 0.2, 32_000, 300).Value;
+            db.Set<AiModelSettings>().Add(AiModelSettings.Create(
+                slot, Guid.NewGuid(), reviewerBasePrompt: null, reviewEnabled: true).Value);
+            await db.SaveChangesAsync();
+        });
+        Factory.AiClient.QueueResponse("MINOR_ISSUES", "Fix naming.", ("src/Foo.cs", 5, "Rename x"));
+        Factory.AiClient.EstimatedInputTokens = inputTokens;
+
+        HttpResponseMessage response = await PostRunIterationAsync(reviewId);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(expectedOutput, Assert.Single(Factory.AiClient.ReceivedRequests).MaxOutputTokens);
+        Assert.Single(Factory.VcsProvider.PostedReviews);
+    }
+
     [Fact]
     public async Task HappyPath_LooksGood_PersistsCompletedIterationAndPostsReview()
     {

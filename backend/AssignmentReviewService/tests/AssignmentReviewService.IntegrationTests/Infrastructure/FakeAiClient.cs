@@ -24,10 +24,13 @@ public sealed class FakeAiClient : IAiClient
 
     public Collection<AiGenerationRequest> ReceivedRequests { get; } = [];
 
+    public int EstimatedInputTokens { get; set; } = 1000;
+
     public void Reset()
     {
         lock (_lock)
         {
+            EstimatedInputTokens = 1000;
             _responses.Clear();
             ReceivedRequests.Clear();
             _sticky = null;
@@ -157,15 +160,15 @@ public sealed class FakeAiClient : IAiClient
     public Task<Result<AiBudgetAnalysis, Error>> AnalyzeAsync(
         AiGenerationRequest request, CancellationToken cancellationToken)
     {
-        // Phase 7 не вызывает Analyze; даём заглушку чтобы не падать если позовут.
+        int reserved = request.MaxOutputTokens ?? 4000;
         return Task.FromResult(Result.Success<AiBudgetAnalysis, Error>(
             new AiBudgetAnalysis(
                 Provider: "openai-compat",
                 Model: request.Model,
-                ContextWindowTokens: 128_000,
-                EstimatedInputTokens: 1000,
-                ReservedOutputTokens: request.MaxOutputTokens ?? 4000,
-                Fits: true,
+                ContextWindowTokens: 64_000,
+                EstimatedInputTokens: EstimatedInputTokens,
+                ReservedOutputTokens: reserved,
+                Fits: EstimatedInputTokens + reserved <= 64_000,
                 EstimateConfidence: AiTokenEstimateConfidence.High)));
     }
 
@@ -175,6 +178,8 @@ public sealed class FakeAiClient : IAiClient
         lock (_lock)
         {
             ReceivedRequests.Add(request);
+            if (EstimatedInputTokens + (request.MaxOutputTokens ?? 4000) > 64_000)
+                return Task.FromResult(Result.Failure<AiGenerationResult<TResponse>, Error>(AiErrors.ContextExceeded()));
 
             if (typeof(TResponse) != typeof(JsonElement))
             {
