@@ -108,6 +108,23 @@ An interrupted metadata promotion remains blocked by
 pre-promotion records through the incident workflow before another operation.
 Never delete this marker to hide an incomplete promotion.
 
+## Existing private nginx virtual host
+
+For a public release that already serves a separate host, the protected
+`NORMAL_RUNTIME_APPROVAL` may pin one existing final HTTP include under
+the read-only certificate mount. Set `nginx_include.live_sha256` to the
+approved full nginx file digest and `nginx_include.vhost_sha256` to the
+approved included file digest. Inspect the complete diff before approval.
+Keep the actual path and virtual host private.
+
+The first adoption requires the live file minus that single include to match
+both the recorded and candidate public files byte for byte. The workflow
+retains the effective file in both release records for recorded rollback.
+Keep the same pins on subsequent releases. Missing pins, changed files,
+symlinks and incompatible rollback targets block the operation. Changing
+the public nginx configuration or retiring the private host requires a
+separate reviewed transition. Never edit release metadata to accept drift.
+
 ## Private runtime for normal source
 
 The approval must select the exact source SHA, both legal registry hashes,
