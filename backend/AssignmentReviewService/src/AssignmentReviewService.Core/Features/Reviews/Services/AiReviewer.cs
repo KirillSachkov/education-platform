@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using AssignmentReviewService.Core.AiSettings;
 using AssignmentReviewService.Core.Database;
 using AssignmentReviewService.Core.Features.Reviews.Errors;
@@ -18,7 +18,7 @@ namespace AssignmentReviewService.Core.Features.Reviews.Services;
 /// </summary>
 public sealed class AiReviewer
 {
-    private static readonly JsonSerializerOptions JSON_OPTIONS = new()
+    private static readonly JsonSerializerOptions _jsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -570,7 +570,7 @@ public sealed class AiReviewer
         {
             dto = JsonSerializer.Deserialize<AiReviewResponseDto>(
                 result.Value.GetRawText(),
-                JSON_OPTIONS);
+                _jsonOptions);
         }
         catch (JsonException ex)
         {
