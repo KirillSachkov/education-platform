@@ -1,4 +1,4 @@
-using AssignmentReviewService.Core.AiSettings;
+﻿using AssignmentReviewService.Core.AiSettings;
 using AssignmentReviewService.Core.Database;
 using AssignmentReviewService.Core.Features.Reviews.Errors;
 using AssignmentReviewService.Core.Features.Reviews.Handlers;
@@ -136,7 +136,7 @@ public sealed class RequestStudentRerunHandler
         // Остальные причины отказа (например, большой diff) по-прежнему требуют автора.
         bool providerFailed = review.Status == AiReviewStatus.FAILED
             && review.Iterations.MaxBy(i => i.IterationNumber) is
-                { Status: AiReviewIterationStatus.FAILED, FailureReason: "review.llm.unavailable" };
+            { Status: AiReviewIterationStatus.FAILED, FailureReason: "review.llm.unavailable" };
         if (!providerFailed && !review.Iterations.Any(i => i.Status == AiReviewIterationStatus.COMPLETED))
             return ReviewErrors.RerunNotAvailable();
 
