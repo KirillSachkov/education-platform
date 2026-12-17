@@ -17,7 +17,7 @@ using PlatformAuth.Middleware;
 namespace AssignmentReviewService.Core.Features.Reviews.UseCases;
 
 /// <summary>
-///     Студенческая доработка после AI-approve с замечаниями (#725). Когда AI принял
+///     Повтор после сбоя провайдера до первого вердикта или студенческая доработка после AI-approve с замечаниями (#725). Когда AI принял
 ///     задание с вердиктом <see cref="AiReviewVerdict.MINOR_ISSUES"/>, submission уже
 ///     <c>APPROVED</c>/<c>COMPLETED</c> и зачёт с XP выданы — но студент может захотеть
 ///     закрыть указанные замечания. Этот endpoint даёт ему опциональную петлю: запушил
@@ -132,7 +132,12 @@ public sealed class RequestStudentRerunHandler
         // же MAJOR или упавшей итерации (см. XML-комментарий команды). Лишний прогон
         // безопасен — зачёт неотбираем (`ApplyVerdictGate` в ProgressService срабатывает
         // только из PENDING), а стоимость держат rate-limit'ы (RateLimitChecker + 5/min).
-        if (!review.Iterations.Any(i => i.Status == AiReviewIterationStatus.COMPLETED))
+        // Если провайдер не ответил до первого вердикта, студенту тоже нужен повтор.
+        // Остальные причины отказа (например, большой diff) по-прежнему требуют автора.
+        bool providerFailed = review.Status == AiReviewStatus.FAILED
+            && review.Iterations.MaxBy(i => i.IterationNumber) is
+                { Status: AiReviewIterationStatus.FAILED, FailureReason: "review.llm.unavailable" };
+        if (!providerFailed && !review.Iterations.Any(i => i.Status == AiReviewIterationStatus.COMPLETED))
             return ReviewErrors.RerunNotAvailable();
 
         // In-memory guard против двойного клика; DB-level running-lock внутри handler'а —

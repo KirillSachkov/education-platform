@@ -162,6 +162,11 @@ function ReviewView({ review, submissionId, isOpen, isCompleted }: ReviewViewPro
   // можно сколько нужно. LOOKS_GOOD исключён — там дорабатывать нечего.
   const isRerunning =
     rerunMutation.isPending || review.status === "QUEUED" || review.status === "RUNNING";
+  const retryProviderFailure =
+    isOpen &&
+    review.status === "FAILED" &&
+    lastIteration?.status === "FAILED" &&
+    lastIteration.failureReason === "review.llm.unavailable";
   const canRerun =
     isCompleted &&
     review.latestVerdict !== "LOOKS_GOOD" &&
@@ -205,7 +210,7 @@ function ReviewView({ review, submissionId, isOpen, isCompleted }: ReviewViewPro
               size="sm"
               variant="secondary"
               onClick={() => finalizeMutation.mutate()}
-              disabled={finalizeMutation.isPending}
+              disabled={finalizeMutation.isPending || isRerunning}
               data-testid="finalize-button"
             >
               {finalizeMutation.isPending ? (
@@ -225,19 +230,21 @@ function ReviewView({ review, submissionId, isOpen, isCompleted }: ReviewViewPro
 
         {/* #725 — опциональная доработка: задание принято с MINOR-замечаниями, но
             студент может закрыть их и перепроверить. Зачёт при этом не теряется. */}
-        {canRerun ? (
+        {retryProviderFailure || canRerun ? (
           <div className="flex flex-col gap-2 border-t border-border/50 pt-4 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs text-muted-foreground">
-              Доработал замечания в PR? Запусти повторную проверку — зачёт останется в любом случае.
+              {retryProviderFailure
+                ? "Можно повторить AI-проверку без нового коммита."
+                : "Доработал замечания в PR? Запусти повторную проверку — зачёт останется в любом случае."}
             </p>
             <Button
               type="button"
               size="sm"
               variant="secondary"
               onClick={() => {
-                rerunMutation.mutate();
+                rerunMutation.mutate(retryProviderFailure ? lastIteration.id : undefined);
               }}
-              disabled={isRerunning}
+              disabled={isRerunning || finalizeMutation.isPending}
               aria-busy={isRerunning}
               data-testid="student-rerun-button"
             >
@@ -344,6 +351,14 @@ function resolveGuidance(
   }
 
   if (status === "FAILED") {
+    if (lastIteration?.failureReason === "review.llm.unavailable") {
+      return {
+        tone: "warning",
+        Icon: Icons.warning,
+        title: "AI-провайдер не ответил",
+        body: <p>Проверка прервалась. Изменения в PR сохранились.</p>,
+      };
+    }
     if (lastIteration?.failureReason === "review.no_installation") {
       return {
         tone: "warning",

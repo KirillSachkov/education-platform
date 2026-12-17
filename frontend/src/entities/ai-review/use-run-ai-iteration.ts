@@ -1,3 +1,4 @@
+import type { AiReviewDetailDto } from "./types";
 import { aiReviewApi, aiReviewQueryKeys } from "./api";
 import { getErrorMessage } from "@/shared/api";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -47,12 +48,20 @@ export function useRunAiIteration({ reviewId, submissionId }: UseRunAiIterationP
 export function useStudentRerunReview({ reviewId, submissionId }: UseRunAiIterationParams) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => aiReviewApi.studentRerun(reviewId),
-    onSuccess: async () => {
+    mutationFn: (_failedIterationId: string | undefined) => aiReviewApi.studentRerun(reviewId),
+    onSuccess: async (_, failedIterationId) => {
       toast.success("Отправили на повторную проверку");
-      await queryClient.invalidateQueries({
-        queryKey: aiReviewQueryKeys.bySubmission(submissionId),
-      });
+      const queryKey = aiReviewQueryKeys.bySubmission(submissionId);
+      await queryClient.invalidateQueries({ queryKey });
+
+      // Пока воркер получает diff, GET ещё возвращает прежний FAILED.
+      // Дожидаемся обычного polling RUNNING, но не блокируем кнопку навсегда.
+      for (let attempt = 0; failedIterationId && attempt < 10; attempt++) {
+        const review = queryClient.getQueryData<{ result?: AiReviewDetailDto }>(queryKey)?.result;
+        if (review?.status !== "FAILED" || review.iterations.at(-1)?.id !== failedIterationId) break;
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        await queryClient.refetchQueries({ queryKey, type: "active" });
+      }
     },
     onError: (error) => {
       toast.error(getErrorMessage(error, "Не удалось запустить повторную проверку"));
