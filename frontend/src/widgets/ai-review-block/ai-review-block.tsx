@@ -245,7 +245,7 @@ function ReviewView({ review, submissionId, isOpen, isCompleted }: ReviewViewPro
               variant="secondary"
               className="min-touch"
               onClick={() => {
-                rerunMutation.mutate(retryProviderFailure ? lastIteration.id : undefined);
+                rerunMutation.mutate(retryProviderFailure ? lastIteration?.id : undefined);
               }}
               disabled={isRerunning || finalizeMutation.isPending}
               aria-busy={isRerunning}
