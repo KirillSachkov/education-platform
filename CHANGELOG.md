@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.56.2] – 2026-12-17
+
+### Fixed
+- AI reviews now reserve only the response tokens that fit alongside the
+  review prompt, so larger submissions can reach the model.
+
 ## [1.56.1] – 2026-12-17
 
 ### Fixed
