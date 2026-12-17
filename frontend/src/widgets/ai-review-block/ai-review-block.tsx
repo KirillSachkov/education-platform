@@ -149,6 +149,10 @@ interface ReviewViewProps {
   isCompleted: boolean;
 }
 
+function isProviderFailure(iteration?: AiReviewIterationDto) {
+  return iteration?.status === "FAILED" && iteration.failureReason === "review.llm.unavailable";
+}
+
 function ReviewView({ review, submissionId, isOpen, isCompleted }: ReviewViewProps) {
   const finalizeMutation = useFinalizeSubmission(submissionId);
   const rerunMutation = useStudentRerunReview({ reviewId: review.id, submissionId });
@@ -163,10 +167,7 @@ function ReviewView({ review, submissionId, isOpen, isCompleted }: ReviewViewPro
   const isRerunning =
     rerunMutation.isPending || review.status === "QUEUED" || review.status === "RUNNING";
   const retryProviderFailure =
-    isOpen &&
-    review.status === "FAILED" &&
-    lastIteration?.status === "FAILED" &&
-    lastIteration.failureReason === "review.llm.unavailable";
+    isOpen && review.status === "FAILED" && isProviderFailure(lastIteration);
   const canRerun =
     isCompleted &&
     review.latestVerdict !== "LOOKS_GOOD" &&
@@ -209,6 +210,7 @@ function ReviewView({ review, submissionId, isOpen, isCompleted }: ReviewViewPro
               type="button"
               size="sm"
               variant="secondary"
+              className="min-touch"
               onClick={() => finalizeMutation.mutate()}
               disabled={finalizeMutation.isPending || isRerunning}
               data-testid="finalize-button"
@@ -241,6 +243,7 @@ function ReviewView({ review, submissionId, isOpen, isCompleted }: ReviewViewPro
               type="button"
               size="sm"
               variant="secondary"
+              className="min-touch"
               onClick={() => {
                 rerunMutation.mutate(retryProviderFailure ? lastIteration.id : undefined);
               }}
@@ -351,7 +354,7 @@ function resolveGuidance(
   }
 
   if (status === "FAILED") {
-    if (lastIteration?.failureReason === "review.llm.unavailable") {
+    if (isProviderFailure(lastIteration)) {
       return {
         tone: "warning",
         Icon: Icons.warning,
