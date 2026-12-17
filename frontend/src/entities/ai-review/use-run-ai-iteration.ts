@@ -58,7 +58,8 @@ export function useStudentRerunReview({ reviewId, submissionId }: UseRunAiIterat
       // Дожидаемся обычного polling RUNNING, но не блокируем кнопку навсегда.
       for (let attempt = 0; failedIterationId && attempt < 10; attempt++) {
         const review = queryClient.getQueryData<{ result?: AiReviewDetailDto }>(queryKey)?.result;
-        if (review?.status !== "FAILED" || review.iterations.at(-1)?.id !== failedIterationId) break;
+        if (review?.status !== "FAILED" || review.iterations.at(-1)?.id !== failedIterationId)
+          break;
         await new Promise((resolve) => setTimeout(resolve, 2000));
         await queryClient.refetchQueries({ queryKey, type: "active" });
       }
