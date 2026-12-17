@@ -21,9 +21,10 @@ test('tool input requires identifiers but allows omitted defaults and optional f
 
   assert.deepEqual(schema.required, ['id']);
   assert.equal(schema.additionalProperties, false);
-  assert.partialDeepStrictEqual(schema.properties, {
-    id: { format: 'uuid' },
-    limit: { type: 'integer', default: 10 },
-    tags: { type: 'array', items: { type: 'string' } },
-  });
+  const properties = schema.properties as Record<string, Record<string, unknown>>;
+  assert.equal(properties.id?.format, 'uuid');
+  assert.equal(properties.limit?.type, 'integer');
+  assert.equal(properties.limit?.default, 10);
+  assert.equal(properties.tags?.type, 'array');
+  assert.deepEqual(properties.tags?.items, { type: 'string' });
 });
